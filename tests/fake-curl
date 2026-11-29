@@ -1,0 +1,40 @@
+#!/bin/sh
+# Test double for /usr/bin/curl inside the bwrap test namespace.
+# Captures the exact argv fetch.uc constructed (shell-quoting round-trip
+# evidence) and serves canned fixtures:
+#   XCURL_BODY  content written to the -o target (the subscription body)
+#   XCURL_HDRS  content written to the -D target (response header dump)
+#   XCURL_RC    exit code (default 0)
+# The -o/-D targets are absolute guest paths (/var/run/...); they are mapped
+# into the qemu sysroot via XROOT so the emulated fetch.uc can read them back.
+LOG="${XCURL_LOG:?XCURL_LOG not set}"
+{
+	echo "argc=$#"
+	n=1
+	for a in "$@"; do
+		printf 'arg%d=%s\n' "$n" "$a"
+		n=$((n + 1))
+	done
+} >>"$LOG"
+
+prev=""
+o=""
+d=""
+for a in "$@"; do
+	[ "$prev" = "-o" ] && o="$a"
+	[ "$prev" = "-D" ] && d="$a"
+	prev="$a"
+done
+
+if [ -n "$o" ]; then
+	p="$o"
+	[ -n "${XROOT:-}" ] && p="$XROOT$o"
+	printf '%s' "${XCURL_BODY:-}" >"$p"
+fi
+if [ -n "$d" ]; then
+	p="$d"
+	[ -n "${XROOT:-}" ] && p="$XROOT$d"
+	printf '%s' "${XCURL_HDRS:-}" >"$p"
+fi
+
+exit "${XCURL_RC:-0}"

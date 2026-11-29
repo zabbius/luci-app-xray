@@ -1,0 +1,72 @@
+# Xray profile manager.
+# Generated xray config: /var/run/xray-app/config.json (tmpfs, rebuilt on every
+# service start from this file - it is never a source of truth).
+# Fetched server caches: /var/run/xray-app/sub-<id>.json (tmpfs).
+#
+# Data model (all named sections are normally created by the LuCI UI; the
+# examples below only document the schema and stay disabled):
+#   general      - service switch and global xray options
+#   subscription - one named section per subscription URL
+#   profile      - one named section per xray profile: one outbound plus an
+#                  ordered list of inbound names; routing rules are generated
+#                  automatically (every inbound of the profile goes to its
+#                  outbound, the proxy server address goes direct first)
+#   inbound      - one named section per inbound listener, referenced by
+#                  profiles through their 'inbounds' list
+#
+# Section names must match [A-Za-z0-9_]+ (they become cache file names and
+# parts of xray tags).
+
+config general 'general'
+	# Master switch: no xray instance is started while this is off,
+	# even when some profiles are enabled.
+	option enabled '0'
+
+	# Xray log level: debug | info | warning | error | none
+	option log_level 'warning'
+
+config subscription 'example_sub'
+	# Per-subscription fetch options; "device_id" is generated once by the UI
+	# and sent as x-hwid, "extra_headers" entries pass through verbatim.
+	option url 'https://example.com/subscribe'
+	option device_id ''
+	list extra_headers
+
+config profile 'example_profile'
+	option enabled '0'
+
+	# vless | vmess | trojan | shadowsocks | subscription | freedom | blackhole
+	option outbound_type 'vless'
+
+	# Endpoint and credentials of the vless/vmess/trojan/shadowsocks types:
+	# address+port always; uuid for vless/vmess (+flow for vless,
+	# +alter_id/+cipher for vmess); password for trojan/shadowsocks
+	# (+method for shadowsocks).
+	option address '203.0.113.10'
+	option port '443'
+	option uuid '00000000-0000-0000-0000-000000000000'
+
+	# Transport: network tcp|ws|grpc|xhttp|http (default tcp) and its options:
+	# ws_path/ws_host, grpc_service_name, xhttp_path/xhttp_mode/xhttp_host,
+	# http_path/http_host.
+	option network 'tcp'
+
+	# Security: none|tls|reality (default none; trojan enforces tls) with
+	# sni/fingerprint/alpn/allow_insecure and, for reality,
+	# public_key/short_id/spider_x.
+	option security 'tls'
+	option sni 'example.com'
+
+	# For outbound_type 'subscription' instead of the endpoint fields:
+	# option subscription 'example_sub'   (subscription section name)
+	# option server '<id from the subscription cache>'
+
+	# Ordered list of inbound section names routed to this profile's outbound.
+	list inbounds 'example_in'
+
+config inbound 'example_in'
+	# type socks|http|dokodemo; listen is optional (127.0.0.1 for socks/http,
+	# 0.0.0.0 for dokodemo); sniffing applies to dokodemo (default on).
+	option type 'socks'
+	option listen '127.0.0.1'
+	option port '1080'

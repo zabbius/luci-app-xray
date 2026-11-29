@@ -1,0 +1,20 @@
+{
+	"luci-app-xray": {
+		"description": "Access to Xray settings",
+		"read": {
+			"uci": [ "xray-app" ],
+			"file": {
+				"/usr/share/xray-app/fetch.uc": [ "exec" ]
+			}
+		},
+		"write": {
+			"uci": [ "xray-app" ],
+			"file": {
+				"/usr/share/xray-app/fetch.uc": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "exec" ]
+			}
+		}
+	}
+}

@@ -1,0 +1,14 @@
+{
+	"admin/services/xray-app": {
+		"title": "Xray",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "xray-app/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-xray" ],
+			"uci": { "xray-app": true }
+		}
+	}
+}

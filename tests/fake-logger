@@ -1,0 +1,14 @@
+#!/bin/sh
+# Test double for /usr/bin/logger inside the bwrap test namespace.
+# Captures argv (tag + message) so tests assert the syslog contract:
+# every die() must log 'fetch failed: <reason>' with tag xray-app.
+LOG="${XLOGGER_LOG:?XLOGGER_LOG not set}"
+{
+	echo "argc=$#"
+	n=1
+	for a in "$@"; do
+		printf 'arg%d=%s\n' "$n" "$a"
+		n=$((n + 1))
+	done
+} >>"$LOG"
+exit 0
