@@ -4,6 +4,7 @@
 'require fs';
 'require uci';
 'require ui';
+'require dom';
 
 /*
  * Xray profile manager:
@@ -49,8 +50,9 @@ function genDeviceId() {
 	return 'owrt-' + hex;
 }
 
-/* per-item validation of "Name: value" extra headers */
-function validateHeaderItem(value) {
+/* per-item validation of "Name: value" extra headers; LuCI invokes option
+ * validators as validate(section_id, value) */
+function validateHeaderItem(section_id, value) {
 	if (!value)
 		return true;
 
@@ -447,6 +449,10 @@ return view.extend({
 		inbounds.addbtntitle = _('Add inbound');
 		inbounds.modaltitle = _('Edit inbound');
 		inbounds.handleAdd = sectionNameGuard(null);
+		/* LuCI 25.12 renders a row of option descriptions as the first table
+		 * row (tr.cbi-section-table-descr); that text belongs to the edit
+		 * modal, not to the grid. */
+		inbounds.nodescriptions = true;
 
 		o = inbounds.option(form.ListValue, 'type', _('Type'));
 		o.rmempty = false;
@@ -523,6 +529,7 @@ return view.extend({
 		subs.addbtntitle = _('Add subscription');
 		subs.modaltitle = _('Edit subscription');
 		subs.handleAdd = sectionNameGuard(null);
+		subs.nodescriptions = true;
 
 		o = subs.option(form.Value, 'url', _('Subscription URL'),
 			_('A base64 link list (vless://, vmess://, trojan://, ss://) or an Xray JSON with outbounds. Only servers are taken, the routing rules of the provider are ignored.'));
@@ -567,50 +574,77 @@ return view.extend({
 			 * formvalue() is empty here — the authoritative form state for a
 			 * non-editable column is the client-side UCI state (committed
 			 * values plus modal edits and load()-staged deltas) */
-			const url = (uci.get(UCI_CFG, section_id, 'url') || '').trim();
+			const modalNode = document.querySelector(
+				'body.modal-overlay-active > #modal_overlay > .modal.cbi-modal > .cbi-map:not(.hidden)');
+			const modalMap = (modalNode && dom.findClassInstance(modalNode)?.section == section_id)
+				? dom.findClassInstance(modalNode) : null;
 
-			if (!url) {
-				ui.addNotification(null,
-					E('p', _('Cannot fetch: enter the subscription URL first')),
-					'error');
+			/* A programmatic button activation (Enter, screen readers, JS
+			 * tests) does not blur the focused input, so the widget's update
+			 * events (keyup/blur) never ran and its cached validation state
+			 * may be stale. Flush it before parsing the modal. */
+			const focused = document.activeElement;
+			if (focused && focused != document.body)
+				focused.dispatchEvent(new Event('blur'));
 
-				return;
-			}
+			/* When the edit modal is open, parse it first: the just-typed
+			 * values only reach the client-side UCI state through the modal
+			 * map's widgets. A validation error marks the fields inline and
+			 * aborts the fetch. */
+			const parseModal = modalMap ? modalMap.parse() : Promise.resolve();
 
-			/* the values are authoritative for this run: passing the
-			 * device id explicitly (even as '') overrides the committed UCI
-			 * value, so a cleared field really means "no device headers" */
-			const device_id = (uci.get(UCI_CFG, section_id, 'device_id') || '').trim();
-			const headers = L.toArray(uci.get(UCI_CFG, section_id, 'extra_headers'))
-				.filter(function(hdr) { return hdr != null && hdr.trim() != ''; });
+			return parseModal.then(function() {
+				const url = (uci.get(UCI_CFG, section_id, 'url') || '').trim();
 
-			const args = [ section_id, '--device-id', device_id ];
-
-			for (const hdr of headers)
-				args.push('--header', hdr);
-
-			ui.showModal(null, [ E('p', { 'class': 'spinning' }, _('Fetching subscription…')) ]);
-
-			/* keep the typed url in the rpcd session: fetch.uc reads the
-			 * url of the subscription section from staged UCI */
-			return m_subs.save().then(function() {
-				return fs.exec(FETCH, args);
-			}).then(function(res) {
-				ui.hideModal();
-
-				if (res.code != 0) {
+				if (!url) {
 					ui.addNotification(null,
-						E('p', [ _('Fetch failed: '),
-							E('pre', {}, (res.stderr || res.stdout ||
-								_('fetch exited with code %d').format(res.code)).trim()) ]),
+						E('p', _('Cannot fetch: enter the subscription URL first')),
 						'error');
+
 					return;
 				}
 
-				window.location.reload();
-			}).catch(function(err) {
-				ui.hideModal();
-				ui.addNotification(null, E('p', _('Fetch failed: %s').format(err)), 'error');
+				/* every form value is authoritative for this run: the args
+				 * (even empty ones) override the committed UCI values because
+				 * staged-but-uncommitted UCI changes are invisible to
+				 * fetch.uc — rpcd keeps session deltas in a per-session
+				 * savedir outside /tmp/.uci (ADR-008) */
+				const device_id = (uci.get(UCI_CFG, section_id, 'device_id') || '').trim();
+				const headers = L.toArray(uci.get(UCI_CFG, section_id, 'extra_headers'))
+					.filter(function(hdr) { return hdr != null && hdr.trim() != ''; });
+
+				const args = [ section_id, '--url', url, '--device-id', device_id ];
+
+				for (const hdr of headers)
+					args.push('--header', hdr);
+
+				ui.showModal(null, [ E('p', { 'class': 'spinning' }, _('Fetching subscription…')) ]);
+
+				/* stage the form into the rpcd session (never a commit): the
+				 * typed values survive until the next Save & Apply, and the
+				 * map re-render refreshes the grid row with them */
+				return m_subs.save().then(function() {
+					return fs.exec(FETCH, args);
+				}).then(function(res) {
+					ui.hideModal();
+
+					if (res.code != 0) {
+						ui.addNotification(null,
+							E('p', [ _('Fetch failed: '),
+								E('pre', {}, (res.stderr || res.stdout ||
+									_('fetch exited with code %d').format(res.code)).trim()) ]),
+							'error');
+						return;
+					}
+
+					window.location.reload();
+				}).catch(function(err) {
+					ui.hideModal();
+					ui.addNotification(null, E('p', _('Fetch failed: %s').format(err)), 'error');
+				});
+			}).catch(function() {
+				/* the open modal failed to parse: LuCI flagged the invalid
+				 * fields inline, fetching half-entered values would be wrong */
 			});
 		};
 

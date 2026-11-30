@@ -7,12 +7,15 @@
  * dropped on purpose. Result: /var/run/xray-app/sub-<sub>.json
  *
  *   fetch.uc <sub>       refresh subscription <sub> (url, device_id and
- *                        extra_headers come from the UCI section of <sub>;
- *                        staged-but-uncommitted values are visible too)
- *   fetch.uc <sub> [--device-id <id>] [--header 'Name: value']...
+ *                        extra_headers come from the UCI section of <sub>)
+ *   fetch.uc <sub> [--url <u>] [--device-id <id>] [--header 'Name: value']...
  *                        per-run overrides: an option given here (even with an
  *                        empty value) replaces the UCI value for this run;
- *                        without any flag the UCI values apply
+ *                        without any flag the UCI values apply. The LuCI view
+ *                        always passes the form url via --url: staged-but-
+ *                        uncommitted UCI values are not visible to this
+ *                        process (rpcd keeps session deltas outside /tmp/.uci,
+ *                        see specs/decisions/008)
  *   fetch.uc --list <sub>
  *                        print the cache of <sub> (used by the LuCI view)
  */
@@ -644,17 +647,22 @@ if (length(args) > 0 && args[0] == '--list') {
 }
 
 /*
- * Fetch mode: fetch.uc <sub> [--device-id <id>] [--header 'Name: value']...
+ * Fetch mode: fetch.uc <sub> [--url <u>] [--device-id <id>] [--header 'Name: value']...
  *
  * Flags are authoritative overrides: an option passed on the command line
  * (even with an empty value) replaces the committed UCI value for this run,
  * so a caller (e.g. a future cron mode) gets exactly what it asked for and
  * cannot be silently second-guessed by UCI. With no flags at all the UCI
- * values apply unchanged. The url itself always comes from the subscription
- * section (the LuCI view stages the form before calling, and staged deltas
- * are visible here — libuci merges /tmp/.uci on load).
+ * values apply unchanged.
+ *
+ * The url travels as --url: staged-but-uncommitted UCI values are NOT visible
+ * to this process. rpcd keeps the deltas of a browser session in a per-session
+ * savedir (/var/run/rpcd/uci-<sid>) that only that ubus session resolves; here
+ * libuci reads /etc/config plus the /tmp/.uci default savedir, so a url typed
+ * into the LuCI form must be passed on the command line (ADR-008).
  */
 let sub = null;
+let url_flag = null;		/* null = not given (UCI fallback); '' = fetch error */
 let device_id = null;		/* null = not given (UCI fallback); '' = suppress HWID headers */
 let extra_headers = null;	/* null = not given (UCI fallback); [] = no extra headers */
 
@@ -662,7 +670,13 @@ let i = 0;
 while (i < length(args)) {
 	const a = args[i];
 
-	if (a == '--device-id') {
+	if (a == '--url') {
+		i++;
+		if (i >= length(args))
+			die('--url requires a value');
+		url_flag = args[i];
+	}
+	else if (a == '--device-id') {
 		i++;
 		if (i >= length(args))
 			die('--device-id requires a value');
@@ -695,7 +709,9 @@ if (!valid_name(sub))
 
 const uc = cursor();
 
-const url = trim(uc.get(UCI, sub, 'url') ?? '');
+/* --url is authoritative for this run (the LuCI view passes the form value:
+ * staged-but-uncommitted UCI values never reach this process — see ADR-008) */
+const url = (url_flag != null) ? trim(url_flag) : trim(uc.get(UCI, sub, 'url') ?? '');
 if (!length(url))
 	die(sprintf('subscription "%s" has no url configured', sub));
 

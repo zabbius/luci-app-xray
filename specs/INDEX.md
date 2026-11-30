@@ -71,7 +71,8 @@ specs/
     ├── 004-package-naming-xray-app.md
     ├── 005-profile-based-merged-generation.md
     ├── 006-per-subscription-fetch-options.md
-    └── 007-fetch-without-apply.md
+    ├── 007-fetch-without-apply.md
+    └── 008-fetch-argv-transport.md
 ```
 
 Entry point for agents: `AGENTS.md` at the repository root points here.

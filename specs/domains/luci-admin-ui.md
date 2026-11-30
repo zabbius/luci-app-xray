@@ -49,15 +49,28 @@ page load:
   fs.exec(FETCH, ['--list', <sub>]) per subscription → caches { <sub>: cache|null }
       (a failing exec degrades to null, never to a broken page)
 
-Fetch button onclick (per subscription row):
-  1. take url, device_id, extra_headers from the form (formvalue — the
-     current form state, committed or not); require a non-empty URL
-  2. ui.showModal('Fetching subscription…')
-  3. m_subs.save()       ─▶ stage the form into the rpcd UCI session (never a
-     commit): the typed url reaches fetch.uc through the staged section
-  4. fs.exec(FETCH, [ <sub>, '--device-id', <trimmed value, '' allowed>,
-                      ['--header', <item>] per non-empty extra_headers item ])
-  5. exit == 0 ─▶ hide modal, window.location.reload()
+Fetch button onclick (row button, or the same button inside the edit modal):
+  1. when the edit modal is open for this section: flush a stale validation
+     state first (programmatic button activation does not blur the focused
+     input, so the widget's keyup/blur-driven validation may not have run),
+     then parse the modal map — the just-typed values only reach the
+     client-side UCI state through the modal map's widgets; a validation
+     failure marks the fields inline and aborts the fetch
+  2. take url, device_id, extra_headers from the client-side UCI state
+     (committed values plus modal edits and load()-staged deltas); require a
+     non-empty URL
+  3. ui.showModal('Fetching subscription…')
+  4. m_subs.save()       ─▶ stage the form into the rpcd UCI session (never a
+     commit); the map re-render also refreshes the grid row with the staged
+     values
+  5. fs.exec(FETCH, [ <sub>, '--url', <url>, '--device-id', <trimmed value,
+     '' allowed>, ['--header', <item>] per non-empty extra_headers item ])
+     — every form value travels as an argv flag because staged-but-
+     uncommitted UCI values are invisible to fetch.uc: rpcd keeps browser-
+     session deltas in a per-session savedir (/var/run/rpcd/uci-<sid>)
+     outside the /tmp/.uci default fetch.uc reads ([ADR-008](
+     ../decisions/008-fetch-argv-transport.md))
+  6. exit == 0 ─▶ hide modal, window.location.reload()
      exit != 0 ─▶ hide modal, error notification with stderr
                  (res.stderr || res.stdout, else 'fetch exited with code N')
      exception ─▶ hide modal, error notification
@@ -70,11 +83,14 @@ Fetch and commit are independent: the fetch refreshes only `sub-<sub>.json` and 
 - The view never fetches a subscription itself and never reads `sub-<name>.json` — it only executes `fetch.uc` (`--list <sub>`, or fetch mode with the argv flags of [ADR-007](../decisions/007-fetch-without-apply.md)) through the ACL-granted rpcd exec.
 - Every persistable control maps to an existing UCI option; the view invents no options. Constructor fields carry `depends` sets so a profile only ever stores options of its own `outbound_type`.
 - A subscription's `device_id` is generated exactly once — only while the committed value is still empty — and never regenerated afterwards; `extra_headers` items are validated one by one before the widget accepts them.
-- The Fetch handler stages the form (`m.save()`, never a commit) and passes the form's values as argv flags — the device id trimmed-verbatim (empty string included), one `--header` per non-empty header item — before executing, so fetching requires neither Save nor Apply ([ADR-007](../decisions/007-fetch-without-apply.md)).
+- The Fetch handler stages the form (`m.save()`, never a commit) and passes the form's values as argv flags — `--url` with the form url, the device id trimmed-verbatim (empty string included), one `--header` per non-empty header item — before executing, so fetching requires neither Save nor Apply ([ADR-007](../decisions/007-fetch-without-apply.md), [ADR-008](../decisions/008-fetch-argv-transport.md)). Staged-but-uncommitted UCI values are never a transport into fetch.uc (rpcd session savedirs are invisible to it).
+- When the edit modal is open, the Fetch handler parses the modal map first — flushing a stale widget validation state beforehand, since programmatic button activation does not blur the focused input — so a fetch always uses the just-typed values; a modal validation failure marks the fields inline and aborts the fetch without executing fetch.uc.
+- Option validators follow the LuCI convention `validate(section_id, value)`. `validateHeaderItem` (the `extra_headers` item validator) declares that full signature — a validator declaring only `value` actually receives the section id in its place.
 - A `subscription`-typed profile cannot be saved with a subscription that does not exist (the picker lists only real sections) and no server that is not in any fetched cache — the subscriptions-first workflow of the product concept is enforced here.
 - A failed fetch surfaces the tool's stderr verbatim in an error notification and skips the reload; the fallback chain is `stderr || stdout || 'fetch exited with code N'`. `fs.exec` results are always consumed via the named `code`/`stdout`/`stderr` properties, never by numeric index.
 - The page depends on both the ACL group and UCI read access (menu.d `depends`), so unauthorized sessions never see the page.
 - Client-side port-conflict warnings are advisory; the generator's port check remains the hard gate.
+- The `inbounds` and `subscription` grids set `nodescriptions = true`: LuCI 25.12 would otherwise render a row of option descriptions as the first table row (`tr.cbi-section-table-descr`). The descriptions remain visible in the edit modal.
 - Tab panes mount into an inner container and are initialized via `ui.tabs.initTabGroup(container.childNodes)`; the panes' common parent always has a parent node, because `ui.tabs` inserts the tab menu as a sibling above the group (`group.parentNode.insertBefore`) and the unmounted view root's `parentNode` is `null`.
 
 ## Configuration
@@ -94,4 +110,5 @@ Menu: path `admin/services/xray-app`, title "Xray", order 60. ACL grants (read a
 - [contracts/uci-schema.md](../contracts/uci-schema.md) — option ownership and validation matrix
 - [../decisions/006-per-subscription-fetch-options.md](../decisions/006-per-subscription-fetch-options.md) — per-subscription device ID generation (view writes, fetch.uc reads)
 - [../decisions/007-fetch-without-apply.md](../decisions/007-fetch-without-apply.md) — Fetch runs from argv (form state), no Save & Apply needed
+- [../decisions/008-fetch-argv-transport.md](../decisions/008-fetch-argv-transport.md) — why the form url travels as an argv flag (rpcd session savedirs hide staged UCI)
 - [architecture/security-model.md](../architecture/security-model.md) — ACL scope, why only fetch.uc is exec-able

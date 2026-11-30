@@ -10,12 +10,13 @@ CLI (executed as root — by rpcd for the view, standalone/by hand for refresh).
 
 | Invocation | Exit 0 | Exit ≠ 0 | stdout | stderr |
 | ---------- | ------ | -------- | ------ | ------ |
-| `fetch.uc <sub>` | cache `sub-<sub>.json` written, ≥1 server | no/invalid subscription name, no url in the section, curl failure, unparseable/empty subscription, bad argv flags | `N servers fetched` | `fetch: <reason>` |
+| `fetch.uc <sub>` | cache `sub-<sub>.json` written, ≥1 server | no/invalid subscription name, no url in the section or via `--url`, curl failure, unparseable/empty subscription, bad argv flags | `N servers fetched` | `fetch: <reason>` |
+| `fetch.uc <sub> --url <u>` | same | same | same | same |
 | `fetch.uc <sub> --device-id <id>` | same | same | same | same |
 | `fetch.uc <sub> --header 'Name: value'...` | same | same | same | same |
 | `fetch.uc --list <sub>` | always (even without cache) | wrong arg count, invalid name | cache contents or `{"fetched": 0, "servers": []}` + newline | — |
 
-Per-run overrides — presence = authoritative ([ADR-007](../decisions/007-fetch-without-apply.md)): a flag given on the command line — even with an empty value — replaces the section's UCI value for this run; options without a flag fall back to UCI (`device_id`, `extra_headers`, and always `url` from the section — there is no positional URL). `--device-id ''` sends no device headers despite non-empty UCI; any `--header` (repeatable, order-preserving, empty values skipped) makes the UCI `extra_headers` list irrelevant for the run. argv validation failures (`--device-id requires a value`, `--header requires a value`, `unknown option: …`, `unexpected argument: …`, `no subscription name given`, `invalid subscription name: …`) die before any curl run.
+Per-run overrides — presence = authoritative ([ADR-007](../decisions/007-fetch-without-apply.md), [ADR-008](../decisions/008-fetch-argv-transport.md)): a flag given on the command line — even with an empty value — replaces the section's UCI value for this run; options without a flag fall back to UCI (`url`, `device_id`, `extra_headers`; there is no positional URL). The LuCI view always passes the form url via `--url`, because staged-but-uncommitted UCI values are invisible to this process: rpcd keeps browser-session deltas in a per-session savedir (`/var/run/rpcd/uci-<sid>`) outside the `/tmp/.uci` default this process reads. `--device-id ''` sends no device headers despite non-empty UCI; any `--header` (repeatable, order-preserving, empty values skipped) makes the UCI `extra_headers` list irrelevant for the run. argv validation failures (`--url requires a value`, `--device-id requires a value`, `--header requires a value`, `unknown option: …`, `unexpected argument: …`, `no subscription name given`, `invalid subscription name: …`) die before any curl run.
 
 File `/var/run/xray-app/sub-<sub>.json` (tmpfs, dir 0700, written with `%J\n`), one per subscription:
 

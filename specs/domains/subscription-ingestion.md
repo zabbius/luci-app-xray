@@ -41,17 +41,23 @@ Cache envelope written to `sub-<name>.json`:
 ## Flow
 
 ```
-fetch.uc <sub> [--device-id <id>] [--header 'Name: value']...
+fetch.uc <sub> [--url <u>] [--device-id <id>] [--header 'Name: value']...
   ├─ '--list <sub>' ─▶ print sub-<sub>.json (or '{"fetched": 0, "servers": []}'
   │                    when absent) ─▶ exit 0
   ├─ name validation: [A-Za-z0-9_]+ (cache file safety) else die
-  ├─ flags, presence = authoritative ([ADR-007](../decisions/007-fetch-without-apply.md)):
+  ├─ flags, presence = authoritative ([ADR-007](../decisions/007-fetch-without-apply.md),
+  │     [ADR-008](../decisions/008-fetch-argv-transport.md)):
+  │     --url <u>         ─▶ replaces section url for this run (the LuCI view
+  │                          always passes the form url here)
   │     --device-id <id>  ─▶ replaces section device_id for this run ('' = send
   │                          no HWID headers even when the section has one)
   │     --header <h>      ─▶ replaces section extra_headers for this run (repeatable,
   │                          kept in order, empty values skipped)
   │     unknown '--opt' / missing flag value / second positional ─▶ die
-  └─ url: from UCI xray-app.<sub>.url (staged deltas visible) ─▶ empty ─▶ die
+  └─ url: --url flag when given, else UCI xray-app.<sub>.url ─▶ empty ─▶ die
+         (staged-but-uncommitted UCI values are NOT visible to this process —
+          rpcd keeps browser-session deltas in a per-session savedir outside
+          /tmp/.uci, see [ADR-008](../decisions/008-fetch-argv-transport.md))
 
 fetch path:
   every die() logs 'fetch failed: <reason>' via `logger -t xray-app`
@@ -94,7 +100,8 @@ fetch path:
 - Every fetch failure (any `die()` path) is logged to syslog under tag `xray-app` (`fetch failed: <reason>`) in addition to the stderr line, so the reason remains visible in `logread` after the UI closes.
 - `sub-<name>.json` is written only after a successful download, no panel rejection, **and** at least one parsed server; a failed or rejected run leaves the previous cache intact. Caches of different subscriptions never influence each other.
 - The User-Agent is fixed (`v2rayN/7.0`) so panels return the link-list format the parsers understand.
-- Fetch options are resolved per run: an argv flag given for an option (even with an empty value) is authoritative and UCI is not consulted for it — otherwise the subscription section's UCI value applies ([ADR-007](../decisions/007-fetch-without-apply.md), [ADR-006](../decisions/006-per-subscription-fetch-options.md)). fetch.uc never generates or regenerates `device_id` and never writes UCI; an empty `device_id` (from either source) disables the whole HWID header set.
+- Fetch options are resolved per run: an argv flag given for an option (even with an empty value) is authoritative and UCI is not consulted for it — otherwise the subscription section's UCI value applies ([ADR-007](../decisions/007-fetch-without-apply.md), [ADR-006](../decisions/006-per-subscription-fetch-options.md), [ADR-008](../decisions/008-fetch-argv-transport.md)). The url follows the same rule: `--url` when given, else UCI. fetch.uc never generates or regenerates `device_id` and never writes UCI; an empty `device_id` (from either source) disables the whole HWID header set.
+- Staged-but-uncommitted UCI values are never read by this script: rpcd persists the deltas of a browser (ubus) session in a per-session savedir (`/var/run/rpcd/uci-<sid>`) that only that session resolves, while this process reads `/etc/config` plus the default savedir `/tmp/.uci`. Everything typed into the LuCI form therefore reaches fetch.uc as argv flags ([ADR-008](../decisions/008-fetch-argv-transport.md)).
 - HWID rejections are detected on the response-header dump before `parse_body()` runs, so a rejected document cannot mask itself as usable links and never reaches the cache.
 - Link-parsed entries always carry a non-empty id/address and `port > 0`; JSON-sourced entries are guaranteed a protocol from the allowlist and a first-hop address — downstream (`gen_config.uc`) re-validates address/port/outbound before use.
 - The temp files `RUNDIR/body` and `RUNDIR/hdrs` are always removed after reading (the header dump also when curl fails).
@@ -105,6 +112,7 @@ fetch path:
 
 | Source | Key | Default | Notes |
 | ------ | --- | ------- | ----- |
+| argv (fetch mode) | `--url <u>` | not given → UCI section | per-run override; the LuCI view always passes the form url here ([ADR-008](../decisions/008-fetch-argv-transport.md)) |
 | argv (fetch mode) | `--device-id <id>` | not given → UCI section | per-run override; `''` sends no device headers even with non-empty UCI ([ADR-007](../decisions/007-fetch-without-apply.md)) |
 | argv (fetch mode) | `--header 'Name: value'` | not given → UCI section | per-run override, repeatable and order-preserving; empty values skipped; any `--header` makes the UCI `extra_headers` list irrelevant for the run |
 | UCI `xray-app.<sub>` | `url` | `''` | http(s) URL; validated in the UI, required in fetch mode |
@@ -129,5 +137,6 @@ fetch path:
 - [domains/luci-admin-ui.md](luci-admin-ui.md) — trigger flow and `--list <sub>` usage
 - [../decisions/001-servers-only-subscription-ingestion.md](../decisions/001-servers-only-subscription-ingestion.md) — why everything but servers is dropped
 - [../decisions/007-fetch-without-apply.md](../decisions/007-fetch-without-apply.md) — why fetch flags override UCI per run (presence = authoritative)
+- [../decisions/008-fetch-argv-transport.md](../decisions/008-fetch-argv-transport.md) — why all form values (including the url) travel as argv flags
 - [../decisions/006-per-subscription-fetch-options.md](../decisions/006-per-subscription-fetch-options.md) — why fetch options live in the subscription sections
 - [../architecture/security-model.md](../architecture/security-model.md) — quoting, tmpfs permissions
