@@ -141,8 +141,6 @@ function parse_vless(link) {
 		const tls = { serverName: q.sni ?? q.host ?? host };
 		if (q.fp != null)
 			tls.fingerprint = q.fp;
-		if (q.allowInsecure == '1' || q.insecure == '1')
-			tls.allowInsecure = true;
 		if (length(q.alpn ?? ''))
 			tls.alpn = split(q.alpn, ',');
 		stream.security = 'tls';
@@ -337,8 +335,6 @@ function parse_trojan(link) {
 		const tls = { serverName: q.sni ?? q.host ?? host };
 		if (q.fp != null)
 			tls.fingerprint = q.fp;
-		if (q.allowInsecure == '1' || q.insecure == '1')
-			tls.allowInsecure = true;
 		if (length(q.alpn ?? ''))
 			tls.alpn = split(q.alpn, ',');
 		stream.security = 'tls';

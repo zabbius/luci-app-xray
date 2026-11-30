@@ -43,7 +43,17 @@ gen_config.uc (run by init.d before every start)
   │    │                        (fatal otherwise; empty/missing cache is fatal)
   │    │      force outbound tag <profile>-proxy
   │    └─ other types ─▶ build from constructor fields (validate endpoint + credential;
-  │                      shared stream-settings builder for vless/vmess/trojan)
+  │                      vless user: encryption verbatim, 'none' when unset/empty;
+  │                      flow added only when non-empty; shadowsocks: method is
+  │                      required and copied verbatim into servers[].method;
+  │                      shared stream-settings builder for vless/vmess/trojan:
+  │                      transport branches per network — ws_path/ws_host →
+  │                      wsSettings, grpc_service_name + grpc_multi_mode →
+  │                      grpcSettings.multiMode, hu_path/hu_host →
+  │                      httpUpgradeSettings, xhttp/http path/host options;
+  │                      ech → tlsSettings.echConfigList under tls,
+  │                      mldsa65_verify → realitySettings.mldsa65Verify
+  │                      under reality, optional values only when non-empty)
   │    ├─ for each name in profile.inbounds (ordered):
   │    │      inbound section must exist and be type inbound (fatal otherwise)
   │    │      build socks/http/dokodemo-door inbound, tag <profile>/<name>

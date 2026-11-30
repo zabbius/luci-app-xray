@@ -39,21 +39,23 @@ config profile 'example_profile'
 	option outbound_type 'vless'
 
 	# Endpoint and credentials of the vless/vmess/trojan/shadowsocks types:
-	# address+port always; uuid for vless/vmess (+flow for vless,
-	# +alter_id/+cipher for vmess); password for trojan/shadowsocks
-	# (+method for shadowsocks).
+	# address+port always; uuid for vless/vmess (+encryption for vless,
+	# post-quantum string, empty = none; +flow for vless, '' or
+	# xtls-rprx-vision; +alter_id/+cipher for vmess); password for
+	# trojan/shadowsocks (+method for shadowsocks).
 	option address '203.0.113.10'
 	option port '443'
 	option uuid '00000000-0000-0000-0000-000000000000'
 
-	# Transport: network tcp|ws|grpc|xhttp|http (default tcp) and its options:
-	# ws_path/ws_host, grpc_service_name, xhttp_path/xhttp_mode/xhttp_host,
+	# Transport: network tcp|ws|grpc|xhttp|http|httpupgrade (default tcp) and
+	# its options: ws_path/ws_host, hu_path/hu_host, grpc_service_name
+	# (+grpc_multi_mode), xhttp_path/xhttp_mode/xhttp_host,
 	# http_path/http_host.
 	option network 'tcp'
 
 	# Security: none|tls|reality (default none; trojan enforces tls) with
-	# sni/fingerprint/alpn/allow_insecure and, for reality,
-	# public_key/short_id/spider_x.
+	# sni/fingerprint/alpn/ech and, for reality,
+	# public_key/short_id/spider_x/mldsa65_verify.
 	option security 'tls'
 	option sni 'example.com'
 

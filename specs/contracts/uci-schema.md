@@ -19,18 +19,20 @@ Profile outbound constructor fields (flat options on the `profile` section; the 
 | ----- | ----- | ------- |
 | `address`, `port` | vless/vmess/trojan/shadowsocks | remote server endpoint |
 | `uuid` | vless/vmess | user id |
-| `flow` | vless | optional flow control |
+| `encryption` | vless | post-quantum VLESS encryption string issued by the panel; empty/absent = `none` in the generated user |
+| `flow` | vless | optional flow control, enum `''` (none) / `xtls-rprx-vision` — a ListValue in the view, never free text |
 | `alter_id`, `cipher` | vmess | legacy vmess user options (defaults 0/auto) |
 | `password` | trojan/shadowsocks | credential |
-| `method` | shadowsocks | encryption method |
-| `network` | vless/vmess/trojan | `tcp`/`ws`/`grpc`/`xhttp`/`http` (default tcp) |
+| `method` | shadowsocks | encryption method (incl. `2022-blake3-*`; those need a base64 key as the password) |
+| `network` | vless/vmess/trojan | `tcp`/`ws`/`grpc`/`xhttp`/`http`/`httpupgrade` (default tcp) |
 | `security` | vless/vmess/trojan | `none`/`tls`/`reality` (default none; trojan defaults to tls in the generator) |
-| `sni`, `fingerprint`, `alpn`, `allow_insecure` | tls transports | TLS tuning |
-| `public_key`, `short_id`, `spider_x` | reality (vless/vmess) | reality tuning |
+| `sni`, `fingerprint`, `alpn`, `ech` | tls transports | TLS tuning (`ech` → `echConfigList`) |
+| `public_key`, `short_id`, `spider_x`, `mldsa65_verify` | reality (vless/vmess) | reality tuning (`mldsa65_verify` → post-quantum `mldsa65Verify`) |
 | `ws_path`, `ws_host` | network ws | websocket options |
-| `grpc_service_name` | network grpc | grpc option |
+| `grpc_service_name`, `grpc_multi_mode` | network grpc | grpc option (`grpc_multi_mode` → `multiMode`) |
 | `xhttp_path`, `xhttp_mode`, `xhttp_host` | network xhttp | xhttp options |
 | `http_path`, `http_host` | network http | h2 options |
+| `hu_path`, `hu_host` | network httpupgrade | httpupgrade options (→ `httpUpgradeSettings`) |
 
 Section names must match `[A-Za-z0-9_]+`: they become parts of xray tags (`<profile>-proxy`, `<profile>/<inbound>`) and cache file names (`sub-<name>.json`). The LuCI add-section input validates this with the `uciname` datatype, and the generator re-checks it. Profile names additionally exclude the reserved `direct` and `block` — the tags of the shared service outbounds ([ADR-005](../decisions/005-profile-based-merged-generation.md)); the view's add-guard rejects them ([domains/luci-admin-ui.md](../domains/luci-admin-ui.md)).
 

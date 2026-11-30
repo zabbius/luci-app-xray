@@ -256,21 +256,28 @@ return view.extend({
 		o.datatype = 'host';
 		o.rmempty = false;
 		o.modalonly = true;
-		o.depends('outbound_type', [ 'vless', 'vmess', 'trojan', 'shadowsocks' ]);
+		o.depends('outbound_type', /^(vless|vmess|trojan|shadowsocks)$/);
 
 		o = profiles.option(form.Value, 'port', _('Server port'));
 		o.datatype = 'port';
 		o.rmempty = false;
 		o.modalonly = true;
-		o.depends('outbound_type', [ 'vless', 'vmess', 'trojan', 'shadowsocks' ]);
+		o.depends('outbound_type', /^(vless|vmess|trojan|shadowsocks)$/);
 
 		o = profiles.option(form.Value, 'uuid', _('UUID'));
 		o.rmempty = false;
 		o.modalonly = true;
-		o.depends('outbound_type', [ 'vless', 'vmess' ]);
+		o.depends('outbound_type', /^(vless|vmess)$/);
 
-		o = profiles.option(form.Value, 'flow', _('Flow'),
-			_('Optional, vless only (e.g. xtls-rprx-vision).'));
+		o = profiles.option(form.ListValue, 'flow', _('Flow'),
+			_('Optional, vless only. The only flow value supported by Xray-core is xtls-rprx-vision.'));
+		o.modalonly = true;
+		o.value('', _('none'));
+		o.value('xtls-rprx-vision');
+		o.depends('outbound_type', 'vless');
+
+		o = profiles.option(form.Value, 'encryption', _('VLESS encryption'),
+			_('Optional, vless only. Post-quantum encryption string issued by the panel (e.g. "mlkem768x25519plus/native/…"); empty = none.'));
 		o.modalonly = true;
 		o.depends('outbound_type', 'vless');
 
@@ -290,13 +297,16 @@ return view.extend({
 		o = profiles.option(form.Value, 'password', _('Password'));
 		o.rmempty = false;
 		o.modalonly = true;
-		o.depends('outbound_type', [ 'trojan', 'shadowsocks' ]);
+		o.depends('outbound_type', /^(trojan|shadowsocks)$/);
 
 		o = profiles.option(form.ListValue, 'method', _('Encryption method'),
-			_('shadowsocks only.'));
+			_('shadowsocks only. The 2022-blake3 methods need a base64 key of the matching size as the password.'));
 		o.rmempty = false;
 		o.modalonly = true;
-		for (const m of [ 'aes-128-gcm', 'aes-256-gcm', 'chacha20-poly1305', 'xchacha20-poly1305' ])
+		for (const m of [
+			'aes-128-gcm', 'aes-256-gcm', 'chacha20-poly1305', 'xchacha20-poly1305',
+			'2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305'
+		])
 			o.value(m);
 		o.depends('outbound_type', 'shadowsocks');
 
@@ -305,9 +315,9 @@ return view.extend({
 		o = profiles.option(form.ListValue, 'network', _('Transport network'));
 		o.modalonly = true;
 		o.rmempty = false;
-		for (const n of [ 'tcp', 'ws', 'grpc', 'xhttp', 'http' ])
+		for (const n of [ 'tcp', 'ws', 'grpc', 'xhttp', 'http', 'httpupgrade' ])
 			o.value(n);
-		o.depends('outbound_type', [ 'vless', 'vmess', 'trojan' ]);
+		o.depends('outbound_type', /^(vless|vmess|trojan)$/);
 
 		o = profiles.option(form.ListValue, 'security', _('Transport security'));
 		o.modalonly = true;
@@ -315,73 +325,92 @@ return view.extend({
 		o.value('none');
 		o.value('tls');
 		o.value('reality');
-		o.depends('outbound_type', [ 'vless', 'vmess', 'trojan' ]);
+		o.depends('outbound_type', /^(vless|vmess|trojan)$/);
 
 		o = profiles.option(form.Value, 'sni', _('SNI / server name'),
 			_('Defaults to the server address when empty.'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'security': [ 'tls', 'reality' ] });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'security': /^(tls|reality)$/ });
 
 		o = profiles.option(form.Value, 'fingerprint', _('TLS fingerprint'),
 			_('uTLS fingerprint (e.g. chrome); reality defaults to chrome.'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'security': [ 'tls', 'reality' ] });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'security': /^(tls|reality)$/ });
 
 		o = profiles.option(form.Value, 'alpn', _('ALPN'),
 			_('Comma separated (e.g. h2,http/1.1).'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'security': 'tls' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'security': 'tls' });
 
-		o = profiles.option(form.Flag, 'allow_insecure', _('Allow insecure TLS'));
+		o = profiles.option(form.Value, 'ech', _('ECH config list'),
+			_('Optional. Encrypted Client Hello config list: a base64 config set, or a DNS resolver URL like "udp://1.1.1.1" to fetch it; empty = disabled.'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'security': 'tls' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'security': 'tls' });
 
 		o = profiles.option(form.Value, 'public_key', _('Reality public key'));
 		o.rmempty = false;
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess' ], 'security': 'reality' });
+		o.depends({ 'outbound_type': /^(vless|vmess)$/, 'security': 'reality' });
 
 		o = profiles.option(form.Value, 'short_id', _('Reality short id'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess' ], 'security': 'reality' });
+		o.depends({ 'outbound_type': /^(vless|vmess)$/, 'security': 'reality' });
 
 		o = profiles.option(form.Value, 'spider_x', _('Reality spider X'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess' ], 'security': 'reality' });
+		o.depends({ 'outbound_type': /^(vless|vmess)$/, 'security': 'reality' });
+
+		o = profiles.option(form.Value, 'mldsa65_verify', _('Reality mldsa65 verify'),
+			_('Optional. Post-quantum reality verify key (base64url ML-DSA-65) issued together with the reality parameters; empty = disabled.'));
+		o.modalonly = true;
+		o.depends({ 'outbound_type': /^(vless|vmess)$/, 'security': 'reality' });
 
 		o = profiles.option(form.Value, 'ws_path', _('WebSocket path'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'network': 'ws' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'ws' });
 
 		o = profiles.option(form.Value, 'ws_host', _('WebSocket Host header'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'network': 'ws' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'ws' });
+
+		o = profiles.option(form.Value, 'hu_path', _('HTTPUpgrade path'));
+		o.modalonly = true;
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'httpupgrade' });
+
+		o = profiles.option(form.Value, 'hu_host', _('HTTPUpgrade host'));
+		o.modalonly = true;
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'httpupgrade' });
 
 		o = profiles.option(form.Value, 'grpc_service_name', _('gRPC service name'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'network': 'grpc' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'grpc' });
+
+		o = profiles.option(form.Flag, 'grpc_multi_mode', _('gRPC multi-mode'),
+			_('Use the experimental multi-mode mapping of gRPC streams.'));
+		o.modalonly = true;
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'grpc' });
 
 		o = profiles.option(form.Value, 'xhttp_path', _('XHTTP path'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'network': 'xhttp' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'xhttp' });
 
 		o = profiles.option(form.ListValue, 'xhttp_mode', _('XHTTP mode'));
 		o.modalonly = true;
 		for (const m of [ 'auto', 'packet-up', 'stream-up', 'stream-one' ])
 			o.value(m);
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'network': 'xhttp' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'xhttp' });
 
 		o = profiles.option(form.Value, 'xhttp_host', _('XHTTP host'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'network': 'xhttp' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'xhttp' });
 
 		o = profiles.option(form.Value, 'http_path', _('HTTP/2 path'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'network': 'http' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'http' });
 
 		o = profiles.option(form.Value, 'http_host', _('HTTP/2 host'));
 		o.modalonly = true;
-		o.depends({ 'outbound_type': [ 'vless', 'vmess', 'trojan' ], 'network': 'http' });
+		o.depends({ 'outbound_type': /^(vless|vmess|trojan)$/, 'network': 'http' });
 
 		/* ---- inbounds of the profile ---- */
 

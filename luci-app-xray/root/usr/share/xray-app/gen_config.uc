@@ -86,8 +86,8 @@ function build_stream(p, forced_security) {
 		const tls = { serverName: p.sni ?? host };
 		if (p.fingerprint != null && length(p.fingerprint))
 			tls.fingerprint = p.fingerprint;
-		if (p.allow_insecure == '1')
-			tls.allowInsecure = true;
+		if (p.ech != null && length(p.ech))
+			tls.echConfigList = p.ech;
 		if (p.alpn != null && length(p.alpn))
 			tls.alpn = (type(p.alpn) == 'array') ? p.alpn : split(p.alpn, ',');
 		stream.security = 'tls';
@@ -102,6 +102,8 @@ function build_stream(p, forced_security) {
 			shortId: p.short_id ?? '',
 			spiderX: p.spider_x ?? '/'
 		};
+		if (p.mldsa65_verify != null && length(p.mldsa65_verify))
+			stream.realitySettings.mldsa65Verify = p.mldsa65_verify;
 	}
 
 	if (net == 'ws') {
@@ -111,6 +113,13 @@ function build_stream(p, forced_security) {
 	}
 	else if (net == 'grpc') {
 		stream.grpcSettings = { serviceName: p.grpc_service_name ?? '' };
+		if (p.grpc_multi_mode == '1')
+			stream.grpcSettings.multiMode = true;
+	}
+	else if (net == 'httpupgrade') {
+		stream.httpUpgradeSettings = { path: p.hu_path ?? '/' };
+		if (p.hu_host != null && length(p.hu_host))
+			stream.httpUpgradeSettings.host = p.hu_host;
 	}
 	else if (net == 'xhttp') {
 		stream.xhttpSettings = { path: p.xhttp_path ?? '/', mode: p.xhttp_mode ?? 'auto' };
@@ -144,7 +153,10 @@ function build_proxy_outbound(p, tag, label) {
 	if (proto == 'vless') {
 		if (p.uuid == null || !length(p.uuid))
 			die(label + ': uuid is empty');
-		const user = { id: p.uuid, encryption: 'none' };
+		const user = {
+			id: p.uuid,
+			encryption: (p.encryption != null && length(p.encryption)) ? p.encryption : 'none'
+		};
 		if (p.flow != null && length(p.flow))
 			user.flow = p.flow;
 		ob.settings = { vnext: [ { address: p.address, port: port, users: [ user ] } ] };

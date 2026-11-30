@@ -87,7 +87,7 @@ fetch path:
   write sub-<sub>.json ('%J\n'), print 'N servers fetched'
 ```
 
-`parse_vless` supported options: transports `tcp` (default), `ws` (path/host header), `grpc` (serviceName/authority/multiMode), `xhttp` (path/mode/host), `http`/`h2` (path/host); security `none` (default), `tls` (sni/fingerprint/allowInsecure/alpn), `reality` (sni/fp default chrome/pbk/sid/spx); `flow` kept only for tcp with a security layer.
+`parse_vless` supported options: transports `tcp` (default), `ws` (path/host header), `grpc` (serviceName/authority/multiMode), `xhttp` (path/mode/host), `http`/`h2` (path/host); security `none` (default), `tls` (sni/fingerprint/alpn), `reality` (sni/fp default chrome/pbk/sid/spx); `flow` kept only for tcp with a security layer. Unsupported legacy insecure-toggle link parameters are ignored and never written to the cached outbound — `parse_vless` reads only the options listed above — because Xray-core rejects configs carrying the removed insecure option, which would break the `-test` gate.
 
 ## Invariants
 
