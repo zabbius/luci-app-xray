@@ -31,7 +31,7 @@ published as an `.apk` asset on the
 asset to the router and install it (OpenWrt 25.12 or newer):
 
 ```
-apk add --allow-untrusted ./luci-app-xray-0.2.0-r1.apk
+apk add --allow-untrusted ./luci-app-xray-0.0.1-r1.apk
 ```
 
 Release packages are unsigned — `--allow-untrusted` is required (the same

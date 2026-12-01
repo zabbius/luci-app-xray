@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-xray
-PKG_VERSION:=0.2.0
+PKG_VERSION:=0.0.1
 PKG_LICENSE:=MIT
 
 LUCI_TITLE:=LuCI app for Xray: profiles, inbound/outbound constructors, subscriptions

@@ -12,6 +12,9 @@
 #    artifact or the release.
 # 4. The ucode test harnesses (tests/run.sh, tests/gen_config.sh) run in the
 #    test job under a host ucode interpreter; the release job needs it to pass.
+#    LD_LIBRARY_PATH=/usr/local/lib is required: the harness bwrap sandbox
+#    masks /etc (no ld.so.cache inside), so the interpreter resolves its
+#    libubox/libuci only through LD_LIBRARY_PATH.
 #
 # Documented behavior: specs/architecture/ci-release.md
 # Decision record: specs/decisions/009-release-ci-sdk-container.md
@@ -63,9 +66,17 @@ jobs:
           cmake --build /tmp/ucode-build --parallel 4
 
       - name: Run test harnesses
+        env:
+          UCODE: /tmp/ucode-build/ucode
+          # The harness bwrap sandbox ro-binds the sysroot /etc over the host
+          # /etc, hiding ld.so.cache; without LD_LIBRARY_PATH the dlopen of
+          # uci.so cannot resolve libubox.so/libuci.so from /usr/local/lib
+          # (not a glibc default dir). tests/lib.sh prepends this to the
+          # interpreter build dir.
+          LD_LIBRARY_PATH: /usr/local/lib
         run: |
-          UCODE=/tmp/ucode-build/ucode tests/run.sh
-          UCODE=/tmp/ucode-build/ucode tests/gen_config.sh
+          tests/run.sh
+          tests/gen_config.sh
 
   release:
     name: Build apk and publish

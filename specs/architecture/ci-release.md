@@ -67,7 +67,7 @@ run replaces stale artifacts instead of failing on the fixed artifact names.
 | Workflow element | Value | Purpose |
 | ---------------- | ----- | ------- |
 | Trigger | `push: tags: ['v*']` | releases are tag-driven only |
-| Test job | `UCODE=<host ucode> tests/run.sh` + `tests/gen_config.sh` | gates the release on the ucode harnesses; libubox/libuci/ucode are built in-job from OpenWrt-pinned sources |
+| Test job | `UCODE=<host ucode>` + `LD_LIBRARY_PATH=/usr/local/lib`, then `tests/run.sh` + `tests/gen_config.sh` | gates the release on the ucode harnesses; libubox/libuci/ucode are built in-job from OpenWrt-pinned sources; `LD_LIBRARY_PATH` is required because the harness bwrap sandbox masks `/etc`, hiding `ld.so.cache`, and `/usr/local/lib` is not a loader default dir |
 | Guard step | `sed -n 's/^PKG_VERSION:=//p' luci-app-xray/Makefile` | extracts the package version in the runner checkout |
 | `ARCH` | `x86_64-openwrt-25.12` | selects the release SDK container tag; one build for all devices |
 | `CONTAINER` | `openwrt/sdk` | pins the image registry to the verified Docker Hub repository |
