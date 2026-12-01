@@ -15,6 +15,7 @@ Navigation for the specification system of `luci-app-xray`. Formats and update r
 | Change the LuCI page, menu, or ACL | [domains/luci-admin-ui.md](domains/luci-admin-ui.md) | [architecture/security-model.md](architecture/security-model.md) |
 | Debug "fetch failed" / "config generation failed" / "test failed" | [architecture/data-flow.md](architecture/data-flow.md) | [contracts/fetched-server-data.md](contracts/fetched-server-data.md), [contracts/generated-xray-config.md](contracts/generated-xray-config.md) |
 | Security review of a change | [architecture/security-model.md](architecture/security-model.md) | affected contract |
+| Release a version / change the release CI | [architecture/ci-release.md](architecture/ci-release.md) | [decisions/009-release-ci-sdk-container.md](decisions/009-release-ci-sdk-container.md) |
 | Decide something that constrains future work | [decisions/_template.md](decisions/_template.md) | ADR bar in [META.md](META.md) |
 
 ## Dependency Graph
@@ -53,7 +54,8 @@ specs/
 ├── architecture/
 │   ├── overview.md                          components, process topology, layering rules
 │   ├── data-flow.md                         fetch / apply / boot flows, packet path
-│   └── security-model.md                    privileges, permissions, exposure
+│   ├── security-model.md                    privileges, permissions, exposure
+│   └── ci-release.md                        tag → SDK-container build → apk artifact/release
 ├── domains/
 │   ├── subscription-ingestion.md            fetch.uc
 │   ├── config-generation.md                 gen_config.uc (merged generator)
@@ -72,7 +74,8 @@ specs/
     ├── 005-profile-based-merged-generation.md
     ├── 006-per-subscription-fetch-options.md
     ├── 007-fetch-without-apply.md
-    └── 008-fetch-argv-transport.md
+    ├── 008-fetch-argv-transport.md
+    └── 009-release-ci-sdk-container.md       release CI: SDK-container build on tag
 ```
 
 Entry point for agents: `AGENTS.md` at the repository root points here.

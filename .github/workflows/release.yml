@@ -1,0 +1,75 @@
+# Release pipeline: build the OpenWrt apk on a vX.Y.Z tag and publish it.
+#
+# 1. The tag must match PKG_VERSION in luci-app-xray/Makefile (v0.2.0 == 0.2.0).
+# 2. The package is built inside the official OpenWrt 25.12 release SDK
+#    container (openwrt/gh-action-sdk). The package is arch=all (luci.mk),
+#    so a single x86_64 SDK run covers every target.
+# 3. The resulting .apk is attached both to the workflow run (artifact) and
+#    to the GitHub Release created for the tag.
+#
+# Documented behavior: specs/architecture/ci-release.md
+# Decision record: specs/decisions/009-release-ci-sdk-container.md
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build apk and publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Check tag matches PKG_VERSION
+        run: |
+          pkg_ver="$(sed -n 's/^PKG_VERSION:=//p' luci-app-xray/Makefile)"
+          tag_ver="${GITHUB_REF_NAME#v}"
+          if [ -z "$pkg_ver" ]; then
+            echo "::error::PKG_VERSION not found in luci-app-xray/Makefile"
+            exit 1
+          fi
+          if [ "$tag_ver" != "$pkg_ver" ]; then
+            echo "::error::Tag '$GITHUB_REF_NAME' does not match PKG_VERSION '$pkg_ver' (luci-app-xray/Makefile). Fix the tag or bump PKG_VERSION."
+            exit 1
+          fi
+          echo "Version check OK: $GITHUB_REF_NAME == PKG_VERSION $pkg_ver"
+
+      - name: Build package (OpenWrt 25.12 SDK)
+        uses: openwrt/gh-action-sdk@v11
+        env:
+          ARCH: x86_64-openwrt-25.12
+          CONTAINER: openwrt/sdk
+          PACKAGES: luci-app-xray
+          FEEDNAME: xrayapp
+          V: s
+
+      - name: Upload apk artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: luci-app-xray-apk
+          path: bin/packages/**/*.apk
+          if-no-files-found: error
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: build-logs
+          path: logs/
+          if-no-files-found: ignore
+
+      - name: Create release with apk
+        uses: softprops/action-gh-release@v3.0.5
+        with:
+          files: bin/packages/**/*.apk
+          generate_release_notes: true
