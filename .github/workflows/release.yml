@@ -57,6 +57,7 @@ jobs:
           sudo cmake --install /tmp/uci-build
           sudo ldconfig
           git clone https://github.com/jow-/ucode.git /tmp/ucode
+          git -C /tmp/ucode checkout dcfb42fce160eba72cb351875cf3380d6c00270e
           cmake -S /tmp/ucode -B /tmp/ucode-build \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/usr/local
           cmake --build /tmp/ucode-build --parallel 4

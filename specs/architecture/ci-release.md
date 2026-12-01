@@ -74,6 +74,7 @@ run replaces stale artifacts instead of failing on the fixed artifact names.
 | `PACKAGES` | `luci-app-xray` | builds exactly the feed's package |
 | `FEEDNAME` | `xrayapp` | the repo-mounted feed's name inside the SDK; also the output subdir under `bin/packages/x86_64/` |
 | Action pins | `checkout@v7.0.1`, `gh-action-sdk@v11`, `upload-artifact@v7.0.2`, `action-gh-release@v3.0.5` | reproducible pipeline; bump deliberately, in one change with this spec |
+| Source pins | libubox `a396f38a8568a1d670c240465cd8d24fdfdf6463` (git.openwrt.org/project/libubox), uci `66127cd76c5d0bd46d5a90302cc6110f53a4e2f8` (github.com/openwrt/uci), ucode `dcfb42fce160eba72cb351875cf3380d6c00270e` (github.com/jow-/ucode) | exact commits the test job builds the host interpreter from; bump deliberately, in one change with this spec |
 
 ## Invariants
 
@@ -95,6 +96,10 @@ run replaces stale artifacts instead of failing on the fixed artifact names.
 - Action references in this workflow are pinned to specific versions, never
   `@main` or other floating refs; transitive actions invoked inside
   `openwrt/gh-action-sdk` are pinned by its maintainer.
+- The host interpreter sources (libubox, uci, ucode) of the test job are
+  checked out at the exact commits listed under Source pins; a floating
+  checkout would let an upstream commit break the release gate outside any
+  change in this repository.
 
 ## Anti-Patterns
 

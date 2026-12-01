@@ -12,83 +12,33 @@
 # needed; the fs and uci modules are taken from the interpreter's build tree
 # and LD_LIBRARY_PATH may point at its lib directories (libucode, libuci).
 #
+# Interpreter/mode plumbing (defaults, module staging, bwrap env/argv) is
+# shared with tests/gen_config.sh via tests/lib.sh.
+#
 # Usage: tests/run.sh [-v]   (-v prints curl argv of every scenario)
 
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-FETCH="$REPO/luci-app-xray/root/usr/share/xray-app/fetch.uc"
-OPENWRT="${OPENWRT:-$REPO/../openwrt}"
-TROOT="$OPENWRT/build_dir/target-mips_24kc_musl"
-ROOT="$TROOT/root-ath79"
-TC="$(ls -d "$OPENWRT"/staging_dir/toolchain-mips_24kc_gcc-*/bin 2>/dev/null | head -1)"
-QEMU="${QEMU:-qemu-mips-static}"
-BWRAP="${BWRAP:-bwrap}"
-UCODE="${UCODE:-}"	# set to a host ucode binary for host mode (no qemu/mips)
-UCODE_DIR=""
-VERBOSE=0
-[ "${1:-}" = "-v" ] && VERBOSE=1
+UCODE_SCRIPT="$REPO/luci-app-xray/root/usr/share/xray-app/fetch.uc"
+. "$REPO/tests/lib.sh"
 
-die_setup() { echo "FATAL: $*" >&2; exit 2; }
-
-[ -f "$FETCH" ] || die_setup "$FETCH missing"
-if [ -n "$UCODE" ]; then
-	[ -x "$UCODE" ] || die_setup "host ucode binary not executable: $UCODE"
-	UCODE_DIR="$(cd "$(dirname "$UCODE")" && pwd)"
-else
-	[ -f "$ROOT/usr/bin/ucode" ] || die_setup "$ROOT/usr/bin/ucode missing — build the mips target first (or set OPENWRT=)"
-	[ -n "$TC" ] && [ -x "$TC/mips-openwrt-linux-readelf" ] || die_setup "mips readelf not found under $OPENWRT/staging_dir"
-	command -v "$QEMU" >/dev/null || die_setup "$QEMU not found"
-fi
+[ -f "$UCODE_SCRIPT" ] || die_setup "$UCODE_SCRIPT missing"
+resolve_interpreter
 command -v "$BWRAP" >/dev/null || die_setup "$BWRAP not found"
 
 WORK="$(mktemp -d /tmp/xrayapp-test.XXXXXX)"
 trap '[ -n "${KEEP:-}" ] || rm -rf "$WORK"' EXIT
 
 # ---------------------------------------------------------------- sysroot
-SYS="$WORK/sysroot"
-mkdir -p "$SYS"/{lib,usr/bin,xlibs,etc/config,tmp/sysinfo,var/run} "$WORK/mods"
+make_sysroot
 
 # guest file fixtures (/etc via the bwrap bind, /tmp/sysinfo via its own bind)
 printf 'DISTRIB_RELEASE="24.10-fake"\n' >"$SYS/etc/openwrt_release"
 printf 'FakeRouter\n' >"$SYS/tmp/sysinfo/model"
 
-if [ -n "$UCODE" ]; then
-	# host mode: interpreter and modules run natively — take fs/uci from the
-	# interpreter's build tree instead of the target root
-	for m in fs.so uci.so; do
-		src="$(find "$UCODE_DIR" -name "$m" 2>/dev/null | head -1)"
-		[ -n "$src" ] || die_setup "$m not found next to $UCODE"
-		cp "$src" "$WORK/mods/$m"
-	done
-else
-	cp "$ROOT/lib/libc.so" "$SYS/lib/"
-	ln -sf libc.so "$SYS/lib/ld-musl-mips-sf.so.1"
-	cp "$ROOT/usr/bin/ucode" "$SYS/usr/bin/"
-	cp "$ROOT/usr/lib/ucode/fs.so" "$ROOT/usr/lib/ucode/uci.so" "$WORK/mods/"
-
-	# copy a mips shared lib and everything it needs (DT_NEEDED closure) into
-	# xlibs; the guest looks there first via LD_LIBRARY_PATH, which sidesteps
-	# same-named host libs that qemu -L cannot shadow
-	copy_lib() {
-		local soname="$1" src dep
-		[ "$soname" = "libc.so" ] && return 0	# provided by the musl loader itself
-		[ -e "$SYS/xlibs/$soname" ] && return 0
-		src="$(find "$TROOT" -name "$soname" -not -path '*host*' 2>/dev/null | head -1)"
-		[ -n "$src" ] || die_setup "lib '$soname' not found under $TROOT"
-		cp -L "$src" "$SYS/xlibs/$soname" || die_setup "cannot copy $src"
-		for dep in $("$TC/mips-openwrt-linux-readelf" -d "$SYS/xlibs/$soname" 2>/dev/null |
-				sed -n 's/^.*Shared library: \[\([^]]*\)\]/\1/p'); do
-			copy_lib "$dep"
-		done
-	}
-	for so in "$SYS/usr/bin/ucode" "$WORK/mods/fs.so" "$WORK/mods/uci.so"; do
-		for dep in $("$TC/mips-openwrt-linux-readelf" -d "$so" 2>/dev/null |
-				sed -n 's/^.*Shared library: \[\([^]]*\)\]/\1/p'); do
-			copy_lib "$dep"
-		done
-	done
-fi
+install_modules
+setup_interp_argv
 
 # ---------------------------------------------------------------- helpers
 CURLLOG="$WORK/curl.log"
@@ -111,31 +61,7 @@ ${BODY_TROJAN}
 ${BODY_SS}"
 BODY_JSON='{"outbounds":[{"protocol":"vless","tag":"jsonsrv","settings":{"vnext":[{"address":"4.4.4.4","port":443,"users":[{"id":"json-uuid","encryption":"none"}]}]}},{"protocol":"freedom","tag":"direct"}]}'
 
-PASS=0
-FAIL=0
-say() { printf '%s\n' "$*"; }
-ok() { PASS=$((PASS + 1)); say "  ok - $1"; }
-bad() {
-	FAIL=$((FAIL + 1))
-	say "  FAIL - $1"
-	local n
-	for n in "${@:2}"; do say "    $n"; done
-}
-assert_eq() { # desc got want
-	if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "got:  [$2]" "want: [$3]"; fi
-}
-assert_has() { # desc haystack needle
-	case "$2" in
-	*"$3"*) ok "$1" ;;
-	*) bad "$1" "missing: [$3]" "in: [$(printf '%s' "$2" | head -c 300)]" ;;
-	esac
-}
-assert_lacks() { # desc haystack needle
-	case "$2" in
-	*"$3"*) bad "$1" "unexpected: [$3]" ;;
-	*) ok "$1" ;;
-	esac
-}
+# say/ok/bad/assert_* helpers come from tests/lib.sh
 # captured curl argv, one arg per line
 curl_args() { grep '^arg[0-9]*=' "$CURLLOG" 2>/dev/null | sed 's/^arg[0-9]*=//'; }
 logger_args() { grep '^arg[0-9]*=' "$LOGGERLOG" 2>/dev/null | sed 's/^arg[0-9]*=//'; }
@@ -160,34 +86,18 @@ run_fetch() {
 	: >"$CURLLOG"
 	: >"$LOGGERLOG"
 	rm -rf "$RUNDST"
-	if [ -n "$UCODE" ]; then
-		(
-			"$BWRAP" --unshare-net --dev-bind / / \
-				--ro-bind "$SYS/etc" /etc \
-				--ro-bind "$SYS/tmp/sysinfo" /tmp/sysinfo \
-				--bind "$SYS/var/run" /run \
-				--ro-bind "$REPO/tests/fake-curl" /usr/bin/curl \
-				--ro-bind "$REPO/tests/fake-logger" /usr/bin/logger \
-				env LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$UCODE_DIR" \
-				XCURL_LOG="$CURLLOG" XLOGGER_LOG="$LOGGERLOG" XROOT="$SYS" \
-				XCURL_RC="$rc" XCURL_BODY="$body" XCURL_HDRS="$hdrs" \
-				"$UCODE" -L "$WORK/mods" "$FETCH" "$@"
-		) >"$WORK/out" 2>"$WORK/err"
-	else
-		(
-			"$BWRAP" --unshare-net --dev-bind / / \
-				--ro-bind "$SYS/etc" /etc \
-				--ro-bind "$SYS/tmp/sysinfo" /tmp/sysinfo \
-				--bind "$SYS/var/run" /run \
-				--ro-bind "$REPO/tests/fake-curl" /usr/bin/curl \
-				--ro-bind "$REPO/tests/fake-logger" /usr/bin/logger \
-				env LD_LIBRARY_PATH=/xlibs \
-				XCURL_LOG="$CURLLOG" XLOGGER_LOG="$LOGGERLOG" XROOT="$SYS" \
-				XCURL_RC="$rc" XCURL_BODY="$body" XCURL_HDRS="$hdrs" \
-				"$QEMU" -L "$SYS" "$SYS/usr/bin/ucode" \
-				-L "$WORK/mods" "$FETCH" "$@"
-		) >"$WORK/out" 2>"$WORK/err"
-	fi
+	(
+		"$BWRAP" --unshare-net --dev-bind / / \
+			--ro-bind "$SYS/etc" /etc \
+			--ro-bind "$SYS/tmp/sysinfo" /tmp/sysinfo \
+			--bind "$SYS/var/run" /run \
+			--ro-bind "$REPO/tests/fake-curl" /usr/bin/curl \
+			--ro-bind "$REPO/tests/fake-logger" /usr/bin/logger \
+			"${INTERP_ENV[@]}" \
+			XCURL_LOG="$CURLLOG" XLOGGER_LOG="$LOGGERLOG" XROOT="$SYS" \
+			XCURL_RC="$rc" XCURL_BODY="$body" XCURL_HDRS="$hdrs" \
+			"${INTERP_ARGV[@]}" "$@"
+	) >"$WORK/out" 2>"$WORK/err"
 	echo $?
 }
 
@@ -200,12 +110,14 @@ run_ucode() {
 			--ro-bind "$SYS/etc" /etc \
 			--ro-bind "$SYS/tmp/sysinfo" /tmp/sysinfo \
 			--bind "$SYS/var/run" /run \
-			env LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$UCODE_DIR" \
-			"$UCODE" -L "$WORK/mods" "$FETCH" "$@"
+			"${INTERP_ENV[@]}" \
+			"${INTERP_ARGV[@]}" "$@"
 	else
+		# target mode: no explicit binds, the qemu -L prefix resolves the
+		# sysroot paths by fallback
 		"$BWRAP" --dev-bind / / \
-			env LD_LIBRARY_PATH=/xlibs "$QEMU" -L "$SYS" "$SYS/usr/bin/ucode" \
-			-L "$WORK/mods" "$FETCH" "$@"
+			"${INTERP_ENV[@]}" \
+			"${INTERP_ARGV[@]}" "$@"
 	fi
 }
 

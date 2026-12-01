@@ -13,34 +13,19 @@
 # from the interpreter's build tree. The qemu-only "xray run -test" scenario
 # skips in host mode.
 #
+# Interpreter/mode plumbing (defaults, module staging, bwrap env/argv) is
+# shared with tests/run.sh via tests/lib.sh.
+#
 # Usage: tests/gen_config.sh [-v]
 
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-GEN="$REPO/luci-app-xray/root/usr/share/xray-app/gen_config.uc"
-OPENWRT="${OPENWRT:-$REPO/../openwrt}"
-TROOT="$OPENWRT/build_dir/target-mips_24kc_musl"
-ROOT="$TROOT/root-ath79"
-TC="$(ls -d "$OPENWRT"/staging_dir/toolchain-mips_24kc_gcc-*/bin 2>/dev/null | head -1)"
-QEMU="${QEMU:-qemu-mips-static}"
-BWRAP="${BWRAP:-bwrap}"
-UCODE="${UCODE:-}"	# set to a host ucode binary for host mode (no qemu/mips)
-UCODE_DIR=""
-VERBOSE=0
-[ "${1:-}" = "-v" ] && VERBOSE=1
+UCODE_SCRIPT="$REPO/luci-app-xray/root/usr/share/xray-app/gen_config.uc"
+. "$REPO/tests/lib.sh"
 
-die_setup() { echo "FATAL: $*" >&2; exit 2; }
-
-[ -f "$GEN" ] || die_setup "$GEN missing"
-if [ -n "$UCODE" ]; then
-	[ -x "$UCODE" ] || die_setup "host ucode binary not executable: $UCODE"
-	UCODE_DIR="$(cd "$(dirname "$UCODE")" && pwd)"
-else
-	[ -f "$ROOT/usr/bin/ucode" ] || die_setup "$ROOT/usr/bin/ucode missing — build the mips target first (or set OPENWRT=)"
-	[ -n "$TC" ] && [ -x "$TC/mips-openwrt-linux-readelf" ] || die_setup "mips readelf not found under $OPENWRT/staging_dir"
-	command -v "$QEMU" >/dev/null || die_setup "$QEMU not found"
-fi
+[ -f "$UCODE_SCRIPT" ] || die_setup "$UCODE_SCRIPT missing"
+resolve_interpreter
 command -v "$BWRAP" >/dev/null || die_setup "$BWRAP not found"
 command -v python3 >/dev/null || die_setup "python3 not found"
 
@@ -48,67 +33,17 @@ WORK="$(mktemp -d /tmp/xrayapp-gentest.XXXXXX)"
 trap '[ -n "${KEEP:-}" ] || rm -rf "$WORK"' EXIT
 
 # ---------------------------------------------------------------- sysroot
-SYS="$WORK/sysroot"
-mkdir -p "$SYS"/{lib,usr/bin,xlibs,etc/config,var/run} "$WORK/mods"
+make_sysroot
 
-if [ -n "$UCODE" ]; then
-	# host mode: interpreter and modules run natively — take fs/uci from the
-	# interpreter's build tree instead of the target root
-	for m in fs.so uci.so; do
-		src="$(find "$UCODE_DIR" -name "$m" 2>/dev/null | head -1)"
-		[ -n "$src" ] || die_setup "$m not found next to $UCODE"
-		cp "$src" "$WORK/mods/$m"
-	done
-else
-	cp "$ROOT/lib/libc.so" "$SYS/lib/"
-	ln -sf libc.so "$SYS/lib/ld-musl-mips-sf.so.1"
-	cp "$ROOT/usr/bin/ucode" "$SYS/usr/bin/"
-	cp "$ROOT/usr/lib/ucode/fs.so" "$ROOT/usr/lib/ucode/uci.so" "$WORK/mods/"
-
-	copy_lib() {
-		local soname="$1" src dep
-		[ "$soname" = "libc.so" ] && return 0
-		[ -e "$SYS/xlibs/$soname" ] && return 0
-		src="$(find "$TROOT" -name "$soname" -not -path '*host*' 2>/dev/null | head -1)"
-		[ -n "$src" ] || die_setup "lib '$soname' not found under $TROOT"
-		cp -L "$src" "$SYS/xlibs/$soname" || die_setup "cannot copy $src"
-		for dep in $("$TC/mips-openwrt-linux-readelf" -d "$SYS/xlibs/$soname" 2>/dev/null |
-				sed -n 's/^.*Shared library: \[\([^]]*\)\]/\1/p'); do
-			copy_lib "$dep"
-		done
-	}
-	for so in "$SYS/usr/bin/ucode" "$WORK/mods/fs.so" "$WORK/mods/uci.so"; do
-		for dep in $("$TC/mips-openwrt-linux-readelf" -d "$so" 2>/dev/null |
-				sed -n 's/^.*Shared library: \[\([^]]*\)\]/\1/p'); do
-			copy_lib "$dep"
-		done
-	done
-fi
+install_modules
+setup_interp_argv
 
 # ---------------------------------------------------------------- helpers
 UCI_CFG="$SYS/etc/config/xray-app"
 GENDST="$SYS/var/run/xray-app"
 OUT="$GENDST/config.json"
 
-PASS=0
-FAIL=0
-say() { printf '%s\n' "$*"; }
-ok() { PASS=$((PASS + 1)); say "  ok - $1"; }
-bad() {
-	FAIL=$((FAIL + 1))
-	say "  FAIL - $1"
-	local n
-	for n in "${@:2}"; do say "    $n"; done
-}
-assert_eq() {
-	if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "got:  [$2]" "want: [$3]"; fi
-}
-assert_has() {
-	case "$2" in
-	*"$3"*) ok "$1" ;;
-	*) bad "$1" "missing: [$3]" "in: [$(printf '%s' "$2" | head -c 300)]" ;;
-	esac
-}
+# say/ok/bad/assert_* helpers come from tests/lib.sh
 # run a python3 check; the snippet must exit non-zero on failure and may print details
 check_py() { # desc snippet
 	local out rc
@@ -130,26 +65,14 @@ set_fixture() {
 # output is removed — subscription caches placed into GENDST survive the run
 run_gen() {
 	rm -f "$OUT"
-	if [ -n "$UCODE" ]; then
-		(
-			"$BWRAP" --dev-bind / / \
-				--ro-bind "$SYS/etc" /etc \
-				--bind "$SYS/var/run" /run \
-				env LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$UCODE_DIR" \
-				XROOT="$SYS" \
-				"$UCODE" -L "$WORK/mods" "$GEN"
-		) >"$WORK/out" 2>"$WORK/err"
-	else
-		(
-			"$BWRAP" --dev-bind / / \
-				--ro-bind "$SYS/etc" /etc \
-				--bind "$SYS/var/run" /run \
-				env LD_LIBRARY_PATH=/xlibs \
-				XROOT="$SYS" \
-				"$QEMU" -L "$SYS" "$SYS/usr/bin/ucode" \
-				-L "$WORK/mods" "$GEN"
-		) >"$WORK/out" 2>"$WORK/err"
-	fi
+	(
+		"$BWRAP" --dev-bind / / \
+			--ro-bind "$SYS/etc" /etc \
+			--bind "$SYS/var/run" /run \
+			"${INTERP_ENV[@]}" \
+			XROOT="$SYS" \
+			"${INTERP_ARGV[@]}"
+	) >"$WORK/out" 2>"$WORK/err"
 	echo $?
 }
 STDOUT="$(cat "$WORK/out" 2>/dev/null)"
