@@ -12,9 +12,11 @@ Producing that apk requires the OpenWrt build system — the local buildroot is 
 developer machine convenience and cannot exist on a CI runner (a full toolchain
 build is gigabytes and hours per job). The package manager of the supported
 target platform is apk (OpenWrt 25.12 and newer; opkg/ipk is retired), and the
-package itself carries no compiled code: `luci.mk` sets `LUCI_PKGARCH=all`
-([ADR-004](004-package-naming-xray-app.md) names the package), so one build
-covers every device architecture.
+package itself carries no compiled code: `luci.mk` derives `LUCI_PKGARCH=all`
+from the absence of a package `src/Makefile` ([ADR-004](004-package-naming-xray-app.md)
+names the package), so one build covers every device architecture. Adding
+compiled code (a `src/Makefile`) makes the package arch-dependent and requires
+a target matrix.
 
 ## Decision
 

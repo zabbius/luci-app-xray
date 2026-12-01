@@ -23,6 +23,20 @@ runs as a **single supervised xray instance**.
   `/var/run/xray-app/config.json` (tmpfs, rebuilt and validated with
   `xray run -test` on every start) and run by one procd-supervised process.
 
+## Install from release
+
+Every `vX.Y.Z` tag is built by CI against the official OpenWrt 25.12 SDK and
+published as an `.apk` asset on the
+[releases page](https://github.com/zabbius/luci-app-xray/releases). Copy the
+asset to the router and install it (OpenWrt 25.12 or newer):
+
+```
+apk add --allow-untrusted ./luci-app-xray-0.2.0-r1.apk
+```
+
+Release packages are unsigned — `--allow-untrusted` is required (the same
+flag `deploy.sh` uses for staging installs).
+
 ## Hooking into the build
 
 The repository is a regular feed: the package lives in the

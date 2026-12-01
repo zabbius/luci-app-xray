@@ -7,13 +7,21 @@ The feed ships no packages of its own; a release is the `.apk` produced from a
 built in the official OpenWrt 25.12 SDK container — the same package format and
 dependency resolution a 25.12 router uses — and is installed directly from the
 release asset (`apk add --allow-untrusted <file>.apk`, as `deploy.sh` does on a
-staging router). The pipeline owns the release version contract; nothing else
-produces release artifacts.
+staging router). Before building, the workflow runs the repository's ucode
+test harnesses (`tests/run.sh`, `tests/gen_config.sh`) under a host ucode
+interpreter; the build starts only after they pass. The pipeline owns the
+release version contract; nothing else produces release artifacts.
 
 ## Pipeline
 
 ```
-push tag v* ──▶ workflow release.yml (ubuntu-latest, contents: write)
+push tag v* ──▶ workflow release.yml
+                │
+                ├─▶ job test (ubuntu-latest): pinned OpenWrt libubox/libuci/ucode
+                │      built on the host, then tests/run.sh + tests/gen_config.sh
+                │        failure ──▶ no build, no release
+                ▼
+       job release (needs: test, contents: write)
                 │
                 ├─▶ guard: PKG_VERSION (luci-app-xray/Makefile) == tag minus 'v'
                 │        mismatch ──▶ fail, no build, no release
@@ -33,10 +41,20 @@ push tag v* ──▶ workflow release.yml (ubuntu-latest, contents: write)
 On a failed build the SDK's `logs/` directory is uploaded as the run artifact
 `build-logs` (best effort, `if-no-files-found: ignore`).
 
+Both apk uploads target only the feed's own directory
+(`bin/packages/*/xrayapp/`). The SDK also rebuilds dependency packages
+(`xray-core`, `curl`, …) into `bin/packages/<arch>/base` and
+`bin/packages/<arch>/packages`; those apks are never attached to the artifact
+or the release. Uploads use `overwrite: true`, so re-running the same workflow
+run replaces stale artifacts instead of failing on the fixed artifact names.
+
 ## Version Contract
 
 - `PKG_VERSION` in `luci-app-xray/Makefile` is the single source of a released
   version. The guard strips the `v` prefix from the tag and requires equality.
+- The match is exact, suffixes included: `v0.2.0-rc1` fails when `PKG_VERSION`
+  is `0.2.0`. Pre-release distributions are out of scope — a tagged version is
+  a release.
 - The apk file name carries `PKG_VERSION` and the build release counter
   (`luci-app-xray-0.2.0-r1.apk`); `r<N>` comes from the build system, not from
   the tag.
@@ -49,6 +67,7 @@ On a failed build the SDK's `logs/` directory is uploaded as the run artifact
 | Workflow element | Value | Purpose |
 | ---------------- | ----- | ------- |
 | Trigger | `push: tags: ['v*']` | releases are tag-driven only |
+| Test job | `UCODE=<host ucode> tests/run.sh` + `tests/gen_config.sh` | gates the release on the ucode harnesses; libubox/libuci/ucode are built in-job from OpenWrt-pinned sources |
 | Guard step | `sed -n 's/^PKG_VERSION:=//p' luci-app-xray/Makefile` | extracts the package version in the runner checkout |
 | `ARCH` | `x86_64-openwrt-25.12` | selects the release SDK container tag; one build for all devices |
 | `CONTAINER` | `openwrt/sdk` | pins the image registry to the verified Docker Hub repository |
@@ -66,9 +85,16 @@ On a failed build the SDK's `logs/` directory is uploaded as the run artifact
   `x86_64` build; the package is `arch=all`, so no target matrix exists.
 - The artifact is an `.apk` (OpenWrt ≥ 25.12 package format); the pipeline never
   produces `.ipk`.
+- Release artifacts contain only the feed's own apk (`bin/packages/*/xrayapp/`);
+  apks of SDK-rebuilt dependencies are never attached to the artifact or the
+  release.
+- The release job runs only after the test job passes (`needs: test`); a
+  failing harness blocks the build and the release.
 - Packages are unsigned; installation relies on `apk add --allow-untrusted`
   (documented in the README and `deploy.sh`).
-- Action references are pinned versions, never `@main` or other floating refs.
+- Action references in this workflow are pinned to specific versions, never
+  `@main` or other floating refs; transitive actions invoked inside
+  `openwrt/gh-action-sdk` are pinned by its maintainer.
 
 ## Anti-Patterns
 

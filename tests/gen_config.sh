@@ -8,6 +8,11 @@
 # Requires: bwrap, qemu-mips-static, python3, and an OpenWrt build tree
 # containing the mips target root (set OPENWRT=..., default: ../openwrt).
 #
+# Host mode (CI): set UCODE=<path-to-host-ucode-binary> to run under a host
+# ucode interpreter (no OpenWrt tree, no qemu); the fs and uci modules come
+# from the interpreter's build tree. The qemu-only "xray run -test" scenario
+# skips in host mode.
+#
 # Usage: tests/gen_config.sh [-v]
 
 set -u
@@ -20,15 +25,22 @@ ROOT="$TROOT/root-ath79"
 TC="$(ls -d "$OPENWRT"/staging_dir/toolchain-mips_24kc_gcc-*/bin 2>/dev/null | head -1)"
 QEMU="${QEMU:-qemu-mips-static}"
 BWRAP="${BWRAP:-bwrap}"
+UCODE="${UCODE:-}"	# set to a host ucode binary for host mode (no qemu/mips)
+UCODE_DIR=""
 VERBOSE=0
 [ "${1:-}" = "-v" ] && VERBOSE=1
 
 die_setup() { echo "FATAL: $*" >&2; exit 2; }
 
 [ -f "$GEN" ] || die_setup "$GEN missing"
-[ -f "$ROOT/usr/bin/ucode" ] || die_setup "$ROOT/usr/bin/ucode missing — build the mips target first (or set OPENWRT=)"
-[ -n "$TC" ] && [ -x "$TC/mips-openwrt-linux-readelf" ] || die_setup "mips readelf not found under $OPENWRT/staging_dir"
-command -v "$QEMU" >/dev/null || die_setup "$QEMU not found"
+if [ -n "$UCODE" ]; then
+	[ -x "$UCODE" ] || die_setup "host ucode binary not executable: $UCODE"
+	UCODE_DIR="$(cd "$(dirname "$UCODE")" && pwd)"
+else
+	[ -f "$ROOT/usr/bin/ucode" ] || die_setup "$ROOT/usr/bin/ucode missing — build the mips target first (or set OPENWRT=)"
+	[ -n "$TC" ] && [ -x "$TC/mips-openwrt-linux-readelf" ] || die_setup "mips readelf not found under $OPENWRT/staging_dir"
+	command -v "$QEMU" >/dev/null || die_setup "$QEMU not found"
+fi
 command -v "$BWRAP" >/dev/null || die_setup "$BWRAP not found"
 command -v python3 >/dev/null || die_setup "python3 not found"
 
@@ -39,29 +51,39 @@ trap '[ -n "${KEEP:-}" ] || rm -rf "$WORK"' EXIT
 SYS="$WORK/sysroot"
 mkdir -p "$SYS"/{lib,usr/bin,xlibs,etc/config,var/run} "$WORK/mods"
 
-cp "$ROOT/lib/libc.so" "$SYS/lib/"
-ln -sf libc.so "$SYS/lib/ld-musl-mips-sf.so.1"
-cp "$ROOT/usr/bin/ucode" "$SYS/usr/bin/"
-cp "$ROOT/usr/lib/ucode/fs.so" "$ROOT/usr/lib/ucode/uci.so" "$WORK/mods/"
+if [ -n "$UCODE" ]; then
+	# host mode: interpreter and modules run natively — take fs/uci from the
+	# interpreter's build tree instead of the target root
+	for m in fs.so uci.so; do
+		src="$(find "$UCODE_DIR" -name "$m" 2>/dev/null | head -1)"
+		[ -n "$src" ] || die_setup "$m not found next to $UCODE"
+		cp "$src" "$WORK/mods/$m"
+	done
+else
+	cp "$ROOT/lib/libc.so" "$SYS/lib/"
+	ln -sf libc.so "$SYS/lib/ld-musl-mips-sf.so.1"
+	cp "$ROOT/usr/bin/ucode" "$SYS/usr/bin/"
+	cp "$ROOT/usr/lib/ucode/fs.so" "$ROOT/usr/lib/ucode/uci.so" "$WORK/mods/"
 
-copy_lib() {
-	local soname="$1" src dep
-	[ "$soname" = "libc.so" ] && return 0
-	[ -e "$SYS/xlibs/$soname" ] && return 0
-	src="$(find "$TROOT" -name "$soname" -not -path '*host*' 2>/dev/null | head -1)"
-	[ -n "$src" ] || die_setup "lib '$soname' not found under $TROOT"
-	cp -L "$src" "$SYS/xlibs/$soname" || die_setup "cannot copy $src"
-	for dep in $("$TC/mips-openwrt-linux-readelf" -d "$SYS/xlibs/$soname" 2>/dev/null |
-			sed -n 's/^.*Shared library: \[\([^]]*\)\]/\1/p'); do
-		copy_lib "$dep"
+	copy_lib() {
+		local soname="$1" src dep
+		[ "$soname" = "libc.so" ] && return 0
+		[ -e "$SYS/xlibs/$soname" ] && return 0
+		src="$(find "$TROOT" -name "$soname" -not -path '*host*' 2>/dev/null | head -1)"
+		[ -n "$src" ] || die_setup "lib '$soname' not found under $TROOT"
+		cp -L "$src" "$SYS/xlibs/$soname" || die_setup "cannot copy $src"
+		for dep in $("$TC/mips-openwrt-linux-readelf" -d "$SYS/xlibs/$soname" 2>/dev/null |
+				sed -n 's/^.*Shared library: \[\([^]]*\)\]/\1/p'); do
+			copy_lib "$dep"
+		done
+	}
+	for so in "$SYS/usr/bin/ucode" "$WORK/mods/fs.so" "$WORK/mods/uci.so"; do
+		for dep in $("$TC/mips-openwrt-linux-readelf" -d "$so" 2>/dev/null |
+				sed -n 's/^.*Shared library: \[\([^]]*\)\]/\1/p'); do
+			copy_lib "$dep"
+		done
 	done
-}
-for so in "$SYS/usr/bin/ucode" "$WORK/mods/fs.so" "$WORK/mods/uci.so"; do
-	for dep in $("$TC/mips-openwrt-linux-readelf" -d "$so" 2>/dev/null |
-			sed -n 's/^.*Shared library: \[\([^]]*\)\]/\1/p'); do
-		copy_lib "$dep"
-	done
-done
+fi
 
 # ---------------------------------------------------------------- helpers
 UCI_CFG="$SYS/etc/config/xray-app"
@@ -108,15 +130,26 @@ set_fixture() {
 # output is removed — subscription caches placed into GENDST survive the run
 run_gen() {
 	rm -f "$OUT"
-	(
-		"$BWRAP" --dev-bind / / \
-			--ro-bind "$SYS/etc" /etc \
-			--bind "$SYS/var/run" /run \
-			env LD_LIBRARY_PATH=/xlibs \
-			XROOT="$SYS" \
-			"$QEMU" -L "$SYS" "$SYS/usr/bin/ucode" \
-			-L "$WORK/mods" "$GEN"
-	) >"$WORK/out" 2>"$WORK/err"
+	if [ -n "$UCODE" ]; then
+		(
+			"$BWRAP" --dev-bind / / \
+				--ro-bind "$SYS/etc" /etc \
+				--bind "$SYS/var/run" /run \
+				env LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$UCODE_DIR" \
+				XROOT="$SYS" \
+				"$UCODE" -L "$WORK/mods" "$GEN"
+		) >"$WORK/out" 2>"$WORK/err"
+	else
+		(
+			"$BWRAP" --dev-bind / / \
+				--ro-bind "$SYS/etc" /etc \
+				--bind "$SYS/var/run" /run \
+				env LD_LIBRARY_PATH=/xlibs \
+				XROOT="$SYS" \
+				"$QEMU" -L "$SYS" "$SYS/usr/bin/ucode" \
+				-L "$WORK/mods" "$GEN"
+		) >"$WORK/out" 2>"$WORK/err"
+	fi
 	echo $?
 }
 STDOUT="$(cat "$WORK/out" 2>/dev/null)"
@@ -456,7 +489,7 @@ assert_has "duplicate-tag message" "$STDERR" 'duplicate tag "p1/a"'
 
 say "== merged config passes xray run -test (real mips xray under qemu) =="
 XRAY="$(ls "$OPENWRT"/build_dir/target-mips_24kc_musl/Xray-core-*/ipkg-mips_24kc/xray-core/usr/bin/xray 2>/dev/null | head -1)"
-if [ -n "$XRAY" ] && [ -x "$XRAY" ]; then
+if [ -z "$UCODE" ] && [ -n "$XRAY" ] && [ -x "$XRAY" ]; then
 	# two profiles with different outbound types (subscription + vless), merged
 	set_fixture "$FIXTURE_MAIN"
 	mkdir -p "$GENDST"
@@ -467,7 +500,11 @@ if [ -n "$XRAY" ] && [ -x "$XRAY" ]; then
 	assert_eq "xray run -test exit 0" "$?" "0"
 	assert_has "xray confirms the config" "$xout" "Configuration OK"
 else
-	say "  SKIP - no xray binary under OPENWRT=$OPENWRT (structural checks only)"
+	if [ -n "$UCODE" ]; then
+		say "  SKIP - xray run -test needs qemu/mips (host mode: structural checks only)"
+	else
+		say "  SKIP - no xray binary under OPENWRT=$OPENWRT (structural checks only)"
+	fi
 fi
 
 # ---------------------------------------------------------------- summary

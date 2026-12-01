@@ -26,7 +26,8 @@ specs/
 ├── architecture/                            system-level concerns
 │   ├── overview.md                          components and process topology
 │   ├── data-flow.md                         fetch / apply / boot pipelines, packet path
-│   └── security-model.md                    privileges, file permissions, network exposure
+│   ├── security-model.md                    privileges, file permissions, network exposure
+│   └── ci-release.md                        tag → SDK-container build → apk artifact/release
 │
 ├── domains/                                 conceptual functional areas (single-file)
 │   ├── subscription-ingestion.md            fetch.uc: download, parse, cache
@@ -47,7 +48,9 @@ specs/
     ├── 004-package-naming-xray-app.md
     ├── 005-profile-based-merged-generation.md
     ├── 006-per-subscription-fetch-options.md
-    └── 007-fetch-without-apply.md
+    ├── 007-fetch-without-apply.md
+    ├── 008-fetch-argv-transport.md
+    └── 009-release-ci-sdk-container.md
 ```
 
 The agent entry point is `AGENTS.md` at the repository root; it points to `INDEX.md` (navigation) and this file (formats and rules). There is intentionally no `WORKFLOW.md` — `AGENTS.md` is the documented spec-system entry point.
